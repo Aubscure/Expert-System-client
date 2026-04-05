@@ -1,0 +1,15 @@
+// tsconfig.app.json — your strict overrides, separate from Nuxt's scaffold
+{
+  "extends": "./.nuxt/tsconfig.app.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.vue"
+  ]
+}
