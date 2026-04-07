@@ -19,7 +19,6 @@ export default defineNuxtConfig({
   },
 
   modules: [
-    '@nuxt/content',
     '@nuxtjs/tailwindcss',
     '@pinia/nuxt',
     '@vueuse/nuxt',
@@ -69,6 +68,7 @@ export default defineNuxtConfig({
     { path: '~/components/expert', prefix: '' },
     { path: '~/components/admin',  prefix: '' },
     { path: '~/components/layout', prefix: '' },
+
   ],
 
   app: {

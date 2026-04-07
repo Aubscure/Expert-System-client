@@ -1,110 +1,170 @@
-<!-- app/pages/quiz/[id]/answer.vue -->
-<!-- The quiz-taking page — CSR only, stateful, uses the quiz store -->
+<!-- CSR — stateful quiz-taking experience -->
 <script setup lang="ts">
 import { publicRepository } from '~/repositories'
+import { useQuizStore }      from '~/stores/quiz.store'
 
 definePageMeta({ ssr: false })
 
 const route     = useRoute()
 const router    = useRouter()
 const quizStore = useQuizStore()
+const id        = Number(route.params.id)
 
 const questionnaire = ref<any>(null)
 const loading       = ref(true)
 const startError    = ref<string | null>(null)
 
-// Load questionnaire on mount — not SSR since this is the answering page
 onMounted(async () => {
   try {
-    questionnaire.value = await publicRepository.getQuestionnaire(Number(route.params.id))
+    questionnaire.value = await publicRepository.getQuestionnaire(id)
+    const session       = await publicRepository.createSession(questionnaire.value.id) as { uuid: string }
 
-    // Create the anonymous session and initialize the store
-    const session = await publicRepository.createSession(questionnaire.value.id)
-    quizStore.initSession(session.uuid, questionnaire.value.questions.length, questionnaire.value.has_essay_question)
-  } catch (err: any) {
-    startError.value = 'This quiz is no longer available.'
+    quizStore.initSession(
+      session.uuid,
+      questionnaire.value.questions.length,
+      questionnaire.value.has_essay_question
+    )
+  } catch {
+    startError.value = 'This questionnaire is no longer available.'
   } finally {
     loading.value = false
   }
 })
 
-// Warn user if they try to leave mid-quiz
+// Warn user before navigating away mid-quiz
 onBeforeRouteLeave((_to, _from, next) => {
-  if (quizStore.result || quizStore.currentQuestion === 0) {
-    next()
-    return
-  }
-  const confirmed = window.confirm('Your progress will be lost if you leave. Are you sure?')
-  confirmed ? next() : next(false)
+  if (quizStore.result !== null || quizStore.currentQuestion === 0) return next()
+  const ok = window.confirm('Your progress will be lost if you leave. Continue?')
+  ok ? next() : next(false)
 })
 
-const currentQ = computed(() =>
-  questionnaire.value?.questions[quizStore.currentQuestion]
+// Cleanup store on unmount to prevent stale state
+onUnmounted(() => {
+  if (!quizStore.result) quizStore.$reset()
+})
+
+const currentQuestion = computed(() =>
+  questionnaire.value?.questions?.[quizStore.currentQuestion] ?? null
 )
 
-const isLastQuestion = computed(() =>
-  quizStore.currentQuestion >= (questionnaire.value?.questions.length ?? 0)
+const isOnEssay = computed(() =>
+  quizStore.currentQuestion >= (questionnaire.value?.questions?.length ?? 0)
+  && questionnaire.value?.has_essay_question
 )
 
-async function handleAnswer(choiceId: number) {
-  if (!currentQ.value) return
-  quizStore.answerQuestion(currentQ.value.id, choiceId)
+const isLastRegularQuestion = computed(() =>
+  quizStore.currentQuestion === (questionnaire.value?.questions?.length ?? 0) - 1
+)
 
-  // If all questions answered and no essay — submit immediately
-  if (isLastQuestion.value && !questionnaire.value.has_essay_question) {
-    await handleSubmit(null)
+function handleAnswer(choiceId: number) {
+  if (!currentQuestion.value) return
+  quizStore.answerQuestion(currentQuestion.value.id, choiceId)
+
+  // After all questions answered and no essay — auto-submit
+  if (
+    quizStore.currentQuestion >= (questionnaire.value?.questions?.length ?? 0)
+    && !questionnaire.value?.has_essay_question
+  ) {
+    handleSubmit()
   }
 }
 
-async function handleSubmit(essayQuestionId: number | null) {
+async function handleSubmit() {
   try {
-    // Submit triggers score computation + AI analysis on the backend
-    await quizStore.submitAndComplete(essayQuestionId ?? 0)
-    router.push(`/quiz/${route.params.id}/result`)
+    await quizStore.submitAndComplete(0)
+    router.push(`/quiz/${id}/result`)
   } catch {
-    // Error is already in quizStore.error — template will display it
+    // quizStore.error is set — template displays it
   }
 }
 </script>
 
 <template>
   <div class="min-h-screen bg-stone-50">
+    <!-- Loading state -->
     <div v-if="loading" class="flex items-center justify-center h-screen">
-      <div class="text-stone-400 text-sm">Loading quiz...</div>
+      <p class="text-sm text-stone-400">Preparing your questionnaire...</p>
     </div>
 
-    <div v-else-if="startError" class="flex items-center justify-center h-screen">
-      <BaseAlert type="error" :message="startError" />
+    <!-- Fatal error -->
+    <div v-else-if="startError" class="flex items-center justify-center h-screen px-4">
+      <div class="text-center max-w-sm">
+        <BaseAlert type="error" :message="startError" />
+        <NuxtLink to="/" class="block mt-4 text-sm text-stone-400 hover:text-stone-700 underline">
+          Return to home
+        </NuxtLink>
+      </div>
     </div>
 
     <template v-else>
-      <!-- Progress bar — presentational component, receives progress as prop -->
-      <QuizProgressBar :progress="quizStore.progress" :current="quizStore.currentQuestion" :total="quizStore.totalQuestions" />
+      <!-- Progress bar -->
+      <div class="fixed top-0 left-0 right-0 z-10 h-1 bg-stone-200">
+        <div
+          class="h-full bg-stone-900 transition-all duration-500"
+          :style="{ width: `${quizStore.progress}%` }"
+        />
+      </div>
 
-      <div class="max-w-2xl mx-auto px-4 py-16">
+      <div class="max-w-2xl mx-auto px-4 pt-12 pb-20">
+        <!-- Step indicator -->
+        <p class="text-xs text-stone-400 mb-8">
+          {{ isOnEssay ? 'Final step' : `Question ${quizStore.currentQuestion + 1} of ${quizStore.totalQuestions}` }}
+        </p>
 
-        <!-- Error state -->
+        <!-- Submission error -->
         <BaseAlert v-if="quizStore.error" type="error" :message="quizStore.error" class="mb-8" />
 
         <!-- Regular question -->
-        <QuizQuestion
-          v-if="!isLastQuestion && currentQ"
-          :question="currentQ"
-          :loading="quizStore.isSubmitting"
-          @answer="handleAnswer"
-        />
+        <div v-if="!isOnEssay && currentQuestion" class="animate-fade-in">
+          <p class="font-display text-2xl text-stone-900 leading-snug mb-10">
+            {{ currentQuestion.body }}
+          </p>
 
-        <!-- Essay question (optional, last) -->
-        <QuizEssayInput
-          v-else-if="isLastQuestion && questionnaire.has_essay_question"
-          :prompt="questionnaire.essay_prompt"
-          :loading="quizStore.isSubmitting"
-          :model-value="quizStore.essayText"
-          @update:model-value="quizStore.setEssayText"
-          @submit="handleSubmit(null)"
-          @skip="handleSubmit(null)"
-        />
+          <div class="space-y-3">
+            <button
+              v-for="choice in currentQuestion.choices"
+              :key="choice.id"
+              :disabled="quizStore.isSubmitting"
+              class="w-full text-left px-5 py-4 rounded-2xl border-2 border-stone-200 text-stone-700 text-sm font-medium transition-all hover:border-stone-900 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900 disabled:opacity-50"
+              @click="handleAnswer(choice.id)"
+            >
+              {{ choice.body }}
+            </button>
+          </div>
+        </div>
 
+        <!-- Essay question -->
+        <div v-else-if="isOnEssay" class="animate-fade-in">
+          <p class="text-xs uppercase tracking-widest text-stone-400 mb-2">Optional</p>
+          <p class="font-display text-2xl text-stone-900 leading-snug mb-6">
+            {{ questionnaire?.essay_prompt ?? 'Is there anything else you\'d like to share about how you\'ve been feeling?' }}
+          </p>
+
+          <textarea
+            :value="quizStore.essayText"
+            maxlength="2000"
+            rows="6"
+            placeholder="Share as little or as much as you like..."
+            class="w-full resize-none rounded-2xl border-2 border-stone-200 px-5 py-4 text-sm text-stone-700 placeholder-stone-300 transition-colors focus:border-stone-900 focus:outline-none"
+            @input="quizStore.setEssayText(($event.target as HTMLTextAreaElement).value)"
+          />
+          <p class="mt-1 text-right text-xs text-stone-400">
+            {{ quizStore.essayText.length }} / 2000
+          </p>
+
+          <p class="mt-4 text-xs text-stone-400">
+            Your response is used to generate a supportive summary. It is not stored after processing.
+          </p>
+
+          <div class="mt-8 flex gap-3">
+            <BaseButton :loading="quizStore.isSubmitting" @click="handleSubmit">
+              Submit & See Results
+            </BaseButton>
+            <BaseButton variant="ghost" :disabled="quizStore.isSubmitting" @click="handleSubmit">
+              Skip & See Results
+            </BaseButton>
+          </div>
+        </div>
       </div>
     </template>
   </div>

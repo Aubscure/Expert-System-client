@@ -1,76 +1,57 @@
 // app/repositories/public.repository.ts
-import type { LoginPayload } from '~/types/auth.types';
-import type {
-  QuestionnaireListItem,
-  QuestionnaireDetail,
-} from '~/types/questionnaire.types'
-import type { QuizResult } from '~/types/quiz.types'
-
-// Public repository — no auth token required
-// These calls go directly to the BFF for SSR, or to the same-origin Nuxt server routes in browser
 const publicRepository = {
-
-  // ── Questionnaires ──────────────────────────────────────────────────────
-
-  async getQuestionnaires(page = 1): Promise<{ data: QuestionnaireListItem[]; meta: any }> {
-    return $fetch(`/api/proxy/questionnaires?page=${page}`)
+  // ── Public calls — no auth ─────────────────────────────────────────────
+  async getQuestionnaires(page = 1) {
+    return $fetch(`/api/public/questionnaires?page=${page}` as string)
   },
 
-  async getQuestionnaire(id: number): Promise<QuestionnaireDetail> {
-    return $fetch(`/api/proxy/questionnaires/${id}`)
+  async getQuestionnaire(id: number) {
+    return $fetch(`/api/public/questionnaires/${id}` as string)
   },
 
-  // ── Quiz Sessions ────────────────────────────────────────────────────────
-
-  async createSession(questionnaireId: number): Promise<{ uuid: string; started_at: string }> {
-    return $fetch('/api/proxy/sessions', {
+  async createSession(questionnaireId: number) {
+    return $fetch('/api/public/sessions' as string, {
       method: 'POST',
       body: { questionnaire_id: questionnaireId },
     })
   },
 
-  async submitResponses(uuid: string, responses: any[]): Promise<void> {
-    return $fetch(`/api/proxy/sessions/${uuid}/responses`, {
+  async submitResponses(uuid: string, responses: any[]) {
+    return $fetch(`/api/public/sessions/${uuid}/responses` as string, {
       method: 'POST',
       body: { responses },
     })
   },
 
-  async completeSession(uuid: string): Promise<QuizResult> {
-    return $fetch(`/api/proxy/sessions/${uuid}/complete`, { method: 'POST' })
+  async completeSession(uuid: string) {
+    return $fetch(`/api/public/sessions/${uuid}/complete` as string, { method: 'POST' })
   },
 
-  async getResult(uuid: string): Promise<QuizResult> {
-    return $fetch(`/api/proxy/sessions/${uuid}/result`)
+  async getResult(uuid: string) {
+    return $fetch(`/api/public/sessions/${uuid}/result` as string)
   },
 
-  // PDF download — handled separately because it's a binary response
-  // Returns the URL the browser can hit directly (still proxied for cookie auth)
   getPdfUrl(uuid: string, displayName?: string): string {
     const name = displayName ? `?name=${encodeURIComponent(displayName)}` : ''
-    return `/api/proxy/sessions/${uuid}/pdf${name}`
+    return `/api/public/sessions/${uuid}/pdf${name}`
   },
 
-  // ── Auth ────────────────────────────────────────────────────────────────
-
-  async login(payload: LoginPayload): Promise<{ user: { id: number; name: string }; role: 'admin' | 'expert' }> {
-    return $fetch('/api/auth/login' as string, { method: 'POST', body: payload })
+  async validateInvitation(token: string) {
+    return $fetch(`/api/public/invitations/validate?token=${encodeURIComponent(token)}` as string)
   },
 
-  async logout(): Promise<void> {
-    return $fetch('/api/auth/logout', { method: 'POST' })
+  async registerExpert(payload: any) {
+    return $fetch('/api/public/register' as string, { method: 'POST', body: payload })
   },
 
-  async validateInvitation(token: string): Promise<import('~/types/auth.types').InvitationValidation> {
-    return $fetch(`/api/auth/validate-invitation?token=${encodeURIComponent(token)}`)
+  // ── Auth calls — go through BFF which sets/reads HttpOnly cookie ───────
+  async login(payload: any): Promise<{ user: { id: number; name: string }; role: 'admin' | 'expert' }> {
+    return $fetch('/api/auth/login' as any, { method: 'POST', body: payload })
   },
 
-  async registerExpert(payload: import('~/types/auth.types').RegisterPayload): Promise<void> {
-    return $fetch('/api/proxy/register', { method: 'POST', body: payload })
+  async logout() {
+    return $fetch('/api/auth/logout' as string, { method: 'POST' })
   },
-
-
-
 }
 
 export { publicRepository }

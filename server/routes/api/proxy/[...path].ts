@@ -1,48 +1,56 @@
 // server/routes/api/proxy/[...path].ts
-// Catch-all proxy for all authenticated API calls
-// Browser hits /api/proxy/expert/questionnaires
-// Nuxt server reads the HttpOnly cookie and forwards to Laravel with Bearer token
+import { defineEventHandler, getCookie, getMethod, readBody, getQuery, createError, setResponseStatus } from 'h3'
 
-import { defineEventHandler, getCookie, getMethod, readBody, getQuery, createError, H3Event } from 'h3'
-
-export default defineEventHandler(async (event: H3Event) => {
+export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
   const token  = getCookie(event, 'auth_token')
 
-  // If no token cookie exists, the user is not authenticated
   if (!token) {
     throw createError({ statusCode: 401, message: 'Unauthenticated.' })
   }
 
-  // Build the target Laravel URL from the incoming path
-  // /api/proxy/expert/questionnaires → /expert/questionnaires
-  const path   = event.context.params?.path ?? ''
+  const path   = (event.context.params as any)?.path ?? ''
   const query  = getQuery(event)
   const method = getMethod(event)
 
-  const queryString = new URLSearchParams(query as Record<string, string>).toString()
-  const targetUrl   = `${config.laravelApiUrl}/${path}${queryString ? `?${queryString}` : ''}`
+  const qs        = new URLSearchParams(query as Record<string, string>).toString()
+  const targetUrl = `${config.laravelApiUrl}/${path}${qs ? `?${qs}` : ''}`
 
-  // Read body for mutation methods
   const body = ['POST', 'PUT', 'PATCH'].includes(method)
-    ? await readBody(event)
+    ? await readBody(event).catch(() => undefined)
     : undefined
 
-  const response = await $fetch.raw(targetUrl, {
-    method:  method as any,
-    body,
-    headers: {
-      // Attach the token server-side — browser never sees this header construction
-      Authorization: `Bearer ${token}`,
-      Accept:        'application/json',
-      'Content-Type': 'application/json',
-    },
-    ignoreResponseError: true,
-  }).catch(() => {
-    throw createError({ statusCode: 503, message: 'API service unavailable.' })
-  })
+  // Use native fetch — more predictable than $fetch.raw for proxy use
+  let laravelResponse: Response
 
-  // Forward the status code and body from Laravel back to the browser
-  event.node.res.statusCode = response.status
-  return response._data
+  try {
+    laravelResponse = await fetch(targetUrl, {
+      method,
+      body:    body ? JSON.stringify(body) : undefined,
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept':        'application/json',
+        'Content-Type':  'application/json',
+      },
+    })
+  } catch (networkError) {
+    // Laravel is unreachable (XAMPP not running, wrong port, etc.)
+    console.error('[proxy] Network error reaching Laravel:', networkError)
+    throw createError({ statusCode: 503, message: 'API service unavailable.' })
+  }
+
+  // Forward Laravel's status code back to the browser
+  setResponseStatus(event, laravelResponse.status)
+
+  // Parse response body — handle empty responses (204 No Content)
+  const text = await laravelResponse.text()
+  if (!text) return null
+
+  try {
+    return JSON.parse(text)
+  } catch {
+    // Laravel returned non-JSON (HTML error page, plain text, etc.)
+    console.error('[proxy] Laravel returned non-JSON:', text.slice(0, 200))
+    throw createError({ statusCode: 502, message: 'Invalid response from API.' })
+  }
 })
